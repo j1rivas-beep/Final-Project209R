@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Student Performance Explorer</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+    <h1>What Affects Student Performance?</h1>
+
+    <p>Choose the variables you want to compare:</p>
+
+    <label>X-axis:</label>
+    <select id="xVariable">
+        <option value="studytime">Study Time</option>
+        <option value="absences">School Absences</option>
+        <option value="failures">Past Class Failures</option>
+        <option value="Medu">Mother's Education</option>
+        <option value="Fedu">Father's Education</option>
+        <option value="goout">Going Out With Friends</option>
+        <option value="freetime">Free Time</option>
+        <option value="Walc">Weekend Alcohol Consumption</option>
+        <option value="internet">Internet Access</option>
+        <option value="romantic">Romantic Relationship</option>
+        <option value="activities">Extracurricular Activities</option>
+        <option value="higher">Higher Education Plans</option>
+    </select>
+
+    <label>Y-axis:</label>
+    <select id="yVariable">
+        <option value="G3">Final Grade (G3)</option>
+        <option value="G2">Second Period Grade (G2)</option>
+        <option value="G1">First Period Grade (G1)</option>
+    </select>
+
+    <div id="chart"></div>
+    <p id="correlation"></p>
+
+    <script>
+        // Load Student Performance CSV
+        // The dataset uses semicolons instead of commas
+        d3.dsv(";", "student-mat.csv", d3.autoType).then(data => {
+
+            // Convert binary yes/no variables into numbers
+            const binaryVariables = [
+                "schoolsup", "famsup", "paid", "activities",
+                "nursery", "higher", "internet", "romantic"
+            ];
+
+            data.forEach(d => {
+                binaryVariables.forEach(variable => {
+                    d[variable] = d[variable] === "yes" ? 1 : 0;
+                });
+            });
+
+            // Draw the scatterplot
+            function drawChart() {
+                const xVariable = document.getElementById("xVariable").value;
+                const yVariable = document.getElementById("yVariable").value;
+
+                const filteredData = data.filter(d =>
+                    Number.isFinite(d[xVariable]) &&
+                    Number.isFinite(d[yVariable])
+                );
+
+                d3.select("#chart").selectAll("*").remove();
+
+                const width = 850;
+                const height = 550;
+                const margin = {top: 30, right: 30, bottom: 70, left: 80};
+
+                const svg = d3.select("#chart")
+                    .append("svg")
+                    .attr("width", width)
+                    .attr("height", height);
+
+                const x = d3.scaleLinear()
+                    .domain(d3.extent(filteredData, d => d[xVariable]))
+                    .nice()
+                    .range([margin.left, width - margin.right]);
+
+                const y = d3.scaleLinear()
+                    .domain(d3.extent(filteredData, d => d[yVariable]))
+                    .nice()
+                    .range([height - margin.bottom, margin.top]);
+
+                // X-axis
+                svg.append("g")
+                    .attr("transform", `translate(0,${height - margin.bottom})`)
+                    .call(d3.axisBottom(x));
+
+                // Y-axis
+                svg.append("g")
+                    .attr("transform", `translate(${margin.left},0)`)
+                    .call(d3.axisLeft(y));
+
+                // X-axis label
+                svg.append("text")
+                    .attr("x", width / 2)
+                    .attr("y", height - 15)
+                    .attr("text-anchor", "middle")
+                    .text(document.querySelector("#xVariable option:checked").text);
+
+                // Y-axis label
+                svg.append("text")
+                    .attr("transform", "rotate(-90)")
+                    .attr("x", -height / 2)
+                    .attr("y", 20)
+                    .attr("text-anchor", "middle")
+                    .text(document.querySelector("#yVariable option:checked").text);
+
+                // Scatterplot points
+                svg.selectAll("circle")
+                    .data(filteredData)
+                    .join("circle")
+                    .attr("cx", d => x(d[xVariable]))
+                    .attr("cy", d => y(d[yVariable]))
+                    .attr("r", 4)
+                    .attr("fill", "steelblue")
+                    .attr("opacity", 0.5)
+                    .append("title")
+                    .text(d =>
+                        `Study Factor: ${d[xVariable]}\nGrade: ${d[yVariable]}`
+                    );
+
+                // Linear regression calculations
+                const meanX = d3.mean(filteredData, d => d[xVariable]);
+                const meanY = d3.mean(filteredData, d => d[yVariable]);
+
+                const numerator = d3.sum(filteredData, d =>
+                    (d[xVariable] - meanX) * (d[yVariable] - meanY)
+                );
+
+                const sumX = d3.sum(filteredData, d =>
+                    Math.pow(d[xVariable] - meanX, 2)
+                );
+
+                const sumY = d3.sum(filteredData, d =>
+                    Math.pow(d[yVariable] - meanY, 2)
+                );
+
+                // Only calculate regression if X has variation
+                if (sumX > 0 && sumY > 0) {
+                    const slope = numerator / sumX;
+                    const intercept = meanY - slope * meanX;
+
+                    const xMin = d3.min(filteredData, d => d[xVariable]);
+                    const xMax = d3.max(filteredData, d => d[xVariable]);
+
+                    // Regression line
+                    svg.append("line")
+                        .attr("x1", x(xMin))
+                        .attr("y1", y(slope * xMin + intercept))
+                        .attr("x2", x(xMax))
+                        .attr("y2", y(slope * xMax + intercept))
+                        .attr("stroke", "red")
+                        .attr("stroke-width", 2);
+
+                    // Pearson correlation coefficient
+                    const r = numerator / Math.sqrt(sumX * sumY);
+
+                    document.getElementById("correlation").textContent =
+                        "Pearson Correlation (r): " + r.toFixed(3);
+                } else {
+                    document.getElementById("correlation").textContent =
+                        "Correlation unavailable for these variables.";
+                }
+            }
+
+            // Update chart when dropdown changes
+            document.getElementById("xVariable")
+                .addEventListener("change", drawChart);
+
+            document.getElementById("yVariable")
+                .addEventListener("change", drawChart);
+
+            drawChart();
+
+        }).catch(error => {
+            console.error("Error loading CSV:", error);
+            document.getElementById("chart").textContent =
+                "Could not load student-mat.csv. Check the filename and location.";
+        });
+    </script>
+</body>
+</html>
