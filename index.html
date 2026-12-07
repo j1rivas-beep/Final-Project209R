@@ -1,134 +1,491 @@
+%%writefile index.html
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>Student Performance Explorer</title>
     <script src="https://d3js.org/d3.v7.min.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f5f7fa;
+            margin: 30px;
+        }
+
+        .controls, .profile, .graph {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            border: 1px solid #ddd;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .graphs {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 20px;
+        }
+
+        select, button {
+            padding: 9px;
+            font-size: 14px;
+        }
+
+        button, circle {
+            cursor: pointer;
+        }
+
+        svg {
+            width: 100%;
+            height: auto;
+        }
+
+        .stats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .stat {
+            background: #eef2f7;
+            padding: 15px;
+            border-radius: 8px;
+            flex: 1;
+            min-width: 110px;
+        }
+
+        .stat h2 {
+            margin: 8px 0;
+        }
+
+        .tooltip {
+            position: absolute;
+            background: #222;
+            color: white;
+            padding: 12px;
+            border-radius: 6px;
+            pointer-events: none;
+            font-size: 13px;
+            opacity: 0;
+        }
+
+        @media (max-width: 800px) {
+            .graphs {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
 </head>
+
 <body>
-    <h1>Student Performance</h1>
 
-    <p>Choose the variables you want to compare:</p>
+    <h1>What Affects Student Performance?</h1>
 
-    <label>X-axis:</label>
-    <select id="xVariable">
-        <option value="studytime">Study Time</option>
-        <option value="absences">School Absences</option>
-        <option value="failures">Past Class Failures</option>
-        <option value="Medu">Mother's Education</option>
-        <option value="Fedu">Father's Education</option>
-        <option value="goout">Going Out With Friends</option>
-        <option value="freetime">Free Time</option>
-        <option value="Walc">Weekend Alcohol Consumption</option>
-        <option value="internet">Internet Access</option>
-        <option value="romantic">Romantic Relationship</option>
-        <option value="activities">Extracurricular Activities</option>
-        <option value="higher">Higher Education Plans</option>
-    </select>
+    <p>
+        Click any student on a scatterplot to explore their
+        individual performance and compare to the other students
+    </p>
 
-    <label>Y-axis:</label>
-    <select id="yVariable">
-        <option value="G3">Final Grade (G3)</option>
-        <option value="G2">Second Period Grade (G2)</option>
-        <option value="G1">First Period Grade (G1)</option>
-    </select>
+    <p>
+        When a student is selected they will be highlighted in orange.
+    </p>
 
-    <div id="chart"></div>
-    <p id="correlation"></p>
+    <!-- Interactive filters -->
+    <div class="controls">
+
+        <label>School:</label>
+
+        <select id="schoolFilter">
+            <option value="all">All Schools</option>
+            <option value="GP">Gabriel Pereira</option>
+            <option value="MS">Mousinho da Silveira</option>
+        </select>
+
+        <label>Study Time:</label>
+
+        <select id="studyFilter">
+            <option value="all">All Study Times</option>
+            <option value="1">Less than 2 hours</option>
+            <option value="2">2-5 hours</option>
+            <option value="3">5-10 hours</option>
+            <option value="4">More than 10 hours</option>
+        </select>
+
+        <label>Extracurricular Activities:</label>
+
+        <select id="activityFilter">
+            <option value="all">All Students</option>
+            <option value="1">Yes</option>
+            <option value="0">No</option>
+        </select>
+
+        <label>Grade:</label>
+
+        <select id="gradeFilter">
+            <option value="G3">Final Grade</option>
+            <option value="G2">Second Period Grade</option>
+            <option value="G1">First Period Grade</option>
+        </select>
+
+        <button id="resetButton">Reset</button>
+
+    </div>
+
+    <p id="studentCount"></p>
+
+    
+    <div id="studentProfile" class="profile" hidden>
+
+        <h2 id="studentName"></h2>
+
+        <div id="studentStats" class="stats"></div>
+
+        <h3>Individual Grade Progression</h3>
+
+        <div id="gradeChart"></div>
+
+        <button id="clearStudent">Clear Student Selection</button>
+
+    </div>
+
+    
+    <div id="graphs" class="graphs"></div>
+
+    <div id="tooltip" class="tooltip"></div>
 
     <script>
-        // Load Student Performance CSV
-        // The dataset uses semicolons instead of commas
+
         d3.dsv(";", "student-mat.csv", d3.autoType).then(data => {
 
-            // Convert binary yes/no variables into numbers
-            const binaryVariables = [
-                "schoolsup", "famsup", "paid", "activities",
-                "nursery", "higher", "internet", "romantic"
-            ];
+            // gives students Id's
+            data.forEach((d, i) => {
 
-            data.forEach(d => {
-                binaryVariables.forEach(variable => {
-                    d[variable] = d[variable] === "yes" ? 1 : 0;
-                });
+                d.student_id = i + 1;
+
+                d.activities = d.activities === "yes" ? 1 : 0;
+                d.internet = d.internet === "yes" ? 1 : 0;
+                d.romantic = d.romantic === "yes" ? 1 : 0;
+                d.higher = d.higher === "yes" ? 1 : 0;
+
             });
 
-            // Draw the scatterplot
-            function drawChart() {
-                const xVariable = document.getElementById("xVariable").value;
-                const yVariable = document.getElementById("yVariable").value;
+            let selectedStudent = null;
 
-                const filteredData = data.filter(d =>
-                    Number.isFinite(d[xVariable]) &&
-                    Number.isFinite(d[yVariable])
+          
+            const variables = [
+                {key: "studytime", label: "Study Time"},
+                {key: "absences", label: "School Absences"},
+                {key: "failures", label: "Past Class Failures"},
+                {key: "Medu", label: "Mother's Education"},
+                {key: "goout", label: "Going Out With Friends"},
+                {key: "Walc", label: "Weekend Alcohol Consumption"}
+            ];
+
+            const studyLabels = {
+                1: "Less than 2 hours",
+                2: "2-5 hours",
+                3: "5-10 hours",
+                4: "More than 10 hours"
+            };
+
+            // Filter the dataset
+            function getFilteredData() {
+
+                const school =
+                    document.getElementById("schoolFilter").value;
+
+                const study =
+                    document.getElementById("studyFilter").value;
+
+                const activity =
+                    document.getElementById("activityFilter").value;
+
+                return data.filter(d =>
+
+                    (school === "all" || d.school === school) &&
+
+                    (study === "all" ||
+                        d.studytime === Number(study)) &&
+
+                    (activity === "all" ||
+                        d.activities === Number(activity))
+
                 );
 
-                d3.select("#chart").selectAll("*").remove();
+            }
 
-                const width = 850;
-                const height = 550;
-                const margin = {top: 30, right: 30, bottom: 70, left: 80};
+            // Selects student by clicking a circle
+            function selectStudent(student) {
 
-                const svg = d3.select("#chart")
+                selectedStudent = student;
+
+                updateDashboard();
+
+                document.getElementById("studentProfile")
+                    .scrollIntoView({
+                        behavior: "smooth",
+                        block: "start"
+                    });
+
+            }
+
+            // Display student information
+            function showStudentProfile() {
+
+                const profile =
+                    document.getElementById("studentProfile");
+
+                if (!selectedStudent) {
+
+                    profile.hidden = true;
+                    return;
+
+                }
+
+                profile.hidden = false;
+
+                const d = selectedStudent;
+
+                document.getElementById("studentName").textContent =
+                    "Student " + d.student_id + " - Individual Profile";
+
+                const stats = [
+                    {label: "Age", value: d.age},
+                    {label: "School", value: d.school},
+                    {label: "First Grade", value: d.G1 + "/20"},
+                    {label: "Second Grade", value: d.G2 + "/20"},
+                    {label: "Final Grade", value: d.G3 + "/20"},
+                    {label: "Absences", value: d.absences},
+                    {label: "Past Failures", value: d.failures},
+                    {
+                        label: "Weekly Study Time",
+                        value: studyLabels[d.studytime]
+                    },
+                    {
+                        label: "Internet Access",
+                        value: d.internet ? "Yes" : "No"
+                    },
+                    {
+                        label: "Activities",
+                        value: d.activities ? "Yes" : "No"
+                    }
+                ];
+
+                d3.select("#studentStats")
+                    .selectAll(".stat")
+                    .data(stats)
+                    .join("div")
+                    .attr("class", "stat")
+                    .html(d => `
+                        <small>${d.label}</small>
+                        <h2>${d.value}</h2>
+                    `);
+
+                drawGradeChart();
+
+            }
+
+            
+            function drawGradeChart() {
+
+                d3.select("#gradeChart").selectAll("*").remove();
+
+                const grades = ["G1", "G2", "G3"];
+
+                const gradeData = grades.map(grade => ({
+                    period: grade,
+                    student: selectedStudent[grade],
+                    average: d3.mean(data, d => d[grade])
+                }));
+
+                const width = 700;
+                const height = 300;
+
+                const margin = {
+                    top: 40,
+                    right: 40,
+                    bottom: 50,
+                    left: 50
+                };
+
+                const svg = d3.select("#gradeChart")
                     .append("svg")
-                    .attr("width", width)
-                    .attr("height", height);
+                    .attr("viewBox", `0 0 ${width} ${height}`)
+                    .style("max-width", "800px");
+
+                const x = d3.scalePoint()
+                    .domain(grades)
+                    .range([margin.left, width - margin.right])
+                    .padding(0.5);
+
+                const y = d3.scaleLinear()
+                    .domain([0, 20])
+                    .range([height - margin.bottom, margin.top]);
+
+                
+                svg.append("g")
+                    .attr(
+                        "transform",
+                        `translate(0,${height - margin.bottom})`
+                    )
+                    .call(d3.axisBottom(x));
+
+                
+                svg.append("g")
+                    .attr(
+                        "transform",
+                        `translate(${margin.left},0)`
+                    )
+                    .call(d3.axisLeft(y));
+
+                const series = [
+                    {key: "student", color: "darkorange"},
+                    {key: "average", color: "steelblue"}
+                ];
+
+                series.forEach(s => {
+
+                    const line = d3.line()
+                        .x(d => x(d.period))
+                        .y(d => y(d[s.key]));
+
+                    
+                    svg.append("path")
+                        .datum(gradeData)
+                        .attr("fill", "none")
+                        .attr("stroke", s.color)
+                        .attr("stroke-width", 3)
+                        .attr("d", line);
+
+                    
+                    svg.append("g")
+                        .selectAll("circle")
+                        .data(gradeData)
+                        .join("circle")
+                        .attr("cx", d => x(d.period))
+                        .attr("cy", d => y(d[s.key]))
+                        .attr("r", 5)
+                        .attr("fill", s.color)
+                        .append("title")
+                        .text(d => d[s.key].toFixed(2));
+
+                });
+
+                
+                svg.append("text")
+                    .attr("x", 60)
+                    .attr("y", 15)
+                    .attr("fill", "darkorange")
+                    .text("Selected Student");
+
+                svg.append("text")
+                    .attr("x", 250)
+                    .attr("y", 15)
+                    .attr("fill", "steelblue")
+                    .text("Overall Student Average");
+
+            }
+
+            
+            function drawScatterplot(variable, filteredData) {
+
+                const xVariable = variable.key;
+
+                const yVariable =
+                    document.getElementById("gradeFilter").value;
+
+                const graph = d3.select("#graphs")
+                    .append("div")
+                    .attr("class", "graph");
+
+                graph.append("h3")
+                    .text(variable.label + " vs. " + yVariable);
+
+                if (filteredData.length === 0) {
+
+                    graph.append("p")
+                        .text("No matching students.");
+
+                    return;
+
+                }
+
+                const width = 550;
+                const height = 370;
+
+                const margin = {
+                    top: 30,
+                    right: 25,
+                    bottom: 65,
+                    left: 55
+                };
+
+                const svg = graph.append("svg")
+                    .attr("viewBox", `0 0 ${width} ${height}`);
 
                 const x = d3.scaleLinear()
-                    .domain(d3.extent(filteredData, d => d[xVariable]))
+                    .domain(d3.extent(data, d => d[xVariable]))
                     .nice()
                     .range([margin.left, width - margin.right]);
 
+              
                 const y = d3.scaleLinear()
-                    .domain(d3.extent(filteredData, d => d[yVariable]))
-                    .nice()
+                    .domain([0, 20])
                     .range([height - margin.bottom, margin.top]);
 
-                // X-axis
+                
                 svg.append("g")
-                    .attr("transform", `translate(0,${height - margin.bottom})`)
-                    .call(d3.axisBottom(x));
+                    .attr(
+                        "transform",
+                        `translate(0,${height - margin.bottom})`
+                    )
+                    .call(
+                        d3.axisBottom(x)
+                            .ticks(5)
+                            .tickFormat(d3.format("d"))
+                    );
 
-                // Y-axis
+               
                 svg.append("g")
-                    .attr("transform", `translate(${margin.left},0)`)
-                    .call(d3.axisLeft(y));
+                    .attr(
+                        "transform",
+                        `translate(${margin.left},0)`
+                    )
+                    .call(d3.axisLeft(y).ticks(5));
 
-                // X-axis label
+                
                 svg.append("text")
                     .attr("x", width / 2)
                     .attr("y", height - 15)
                     .attr("text-anchor", "middle")
-                    .text(document.querySelector("#xVariable option:checked").text);
+                    .text(variable.label);
 
-                // Y-axis label
+                
                 svg.append("text")
                     .attr("transform", "rotate(-90)")
                     .attr("x", -height / 2)
-                    .attr("y", 20)
+                    .attr("y", 15)
                     .attr("text-anchor", "middle")
-                    .text(document.querySelector("#yVariable option:checked").text);
+                    .text("Grade (0-20)");
 
-                // Scatterplot points
-                svg.selectAll("circle")
-                    .data(filteredData)
-                    .join("circle")
-                    .attr("cx", d => x(d[xVariable]))
-                    .attr("cy", d => y(d[yVariable]))
-                    .attr("r", 4)
-                    .attr("fill", "steelblue")
-                    .attr("opacity", 0.5)
-                    .append("title")
-                    .text(d =>
-                        `Study Factor: ${d[xVariable]}\nGrade: ${d[yVariable]}`
-                    );
+                
+                const meanX =
+                    d3.mean(filteredData, d => d[xVariable]);
 
-                // Linear regression calculations
-                const meanX = d3.mean(filteredData, d => d[xVariable]);
-                const meanY = d3.mean(filteredData, d => d[yVariable]);
+                const meanY =
+                    d3.mean(filteredData, d => d[yVariable]);
 
                 const numerator = d3.sum(filteredData, d =>
-                    (d[xVariable] - meanX) * (d[yVariable] - meanY)
+                    (d[xVariable] - meanX) *
+                    (d[yVariable] - meanY)
                 );
 
                 const sumX = d3.sum(filteredData, d =>
@@ -139,48 +496,252 @@
                     Math.pow(d[yVariable] - meanY, 2)
                 );
 
-                // Only calculate regression if X has variation
+                
                 if (sumX > 0 && sumY > 0) {
+
                     const slope = numerator / sumX;
                     const intercept = meanY - slope * meanX;
 
-                    const xMin = d3.min(filteredData, d => d[xVariable]);
-                    const xMax = d3.max(filteredData, d => d[xVariable]);
+                    const xMin =
+                        d3.min(filteredData, d => d[xVariable]);
 
-                    // Regression line
+                    const xMax =
+                        d3.max(filteredData, d => d[xVariable]);
+
+                    const clipId = "clip-" + xVariable;
+
+                    svg.append("defs")
+                        .append("clipPath")
+                        .attr("id", clipId)
+                        .append("rect")
+                        .attr("x", margin.left)
+                        .attr("y", margin.top)
+                        .attr(
+                            "width",
+                            width - margin.left - margin.right
+                        )
+                        .attr(
+                            "height",
+                            height - margin.top - margin.bottom
+                        );
+
+                    // Draws a  regression line
                     svg.append("line")
                         .attr("x1", x(xMin))
                         .attr("y1", y(slope * xMin + intercept))
                         .attr("x2", x(xMax))
                         .attr("y2", y(slope * xMax + intercept))
                         .attr("stroke", "red")
-                        .attr("stroke-width", 2);
+                        .attr("stroke-width", 2)
+                        .attr("clip-path", `url(#${clipId})`);
 
-                    // Pearson correlation coefficient
-                    const r = numerator / Math.sqrt(sumX * sumY);
+                    // Pearson correlation
+                    const r =
+                        numerator / Math.sqrt(sumX * sumY);
 
-                    document.getElementById("correlation").textContent =
-                        "Pearson Correlation (r): " + r.toFixed(3);
+                    graph.append("p")
+                        .text(
+                            "Pearson Correlation (r): " +
+                            r.toFixed(3)
+                        );
+
                 } else {
-                    document.getElementById("correlation").textContent =
-                        "Correlation unavailable for these variables.";
+
+                    graph.append("p")
+                        .text("Correlation unavailable.");
+
                 }
+
+              
+                function jitter(id, multiplier) {
+
+                    return ((id * multiplier) % 19 - 9) * 0.65;
+
+                }
+
+                // Plot students
+                const circles = svg.selectAll("circle")
+                    .data(filteredData)
+                    .join("circle")
+
+                    .attr("cx", d =>
+                        x(d[xVariable]) + jitter(d.student_id, 7)
+                    )
+
+                    .attr("cy", d =>
+                        y(d[yVariable]) + jitter(d.student_id, 11)
+                    )
+
+                    .attr("r", d =>
+                        selectedStudent &&
+                        d.student_id === selectedStudent.student_id
+                        ? 8 : 4
+                    )
+
+                    .attr("fill", d =>
+                        selectedStudent &&
+                        d.student_id === selectedStudent.student_id
+                        ? "darkorange" : "steelblue"
+                    )
+
+                    .attr("opacity", d =>
+                        !selectedStudent ||
+                        d.student_id === selectedStudent.student_id
+                        ? 0.9 : 0.2
+                    )
+
+             
+                    .on("click", (event, d) => {
+
+                        d3.select("#tooltip")
+                            .style("opacity", 0);
+
+                        selectStudent(d);
+
+                    })
+
+                    
+                    .on("mouseover", (event, d) => {
+
+                        d3.select("#tooltip")
+                            .style("opacity", 1)
+                            .html(`
+                                <strong>Student ${d.student_id}</strong>
+                                <br>
+                                ${variable.label}: ${d[xVariable]}
+                                <br>
+                                Grade: ${d[yVariable]}/20
+                                <br>
+                                Absences: ${d.absences}
+                                <br>
+                                Click to view student profile
+                            `);
+
+                    })
+
+                    .on("mousemove", event => {
+
+                        d3.select("#tooltip")
+                            .style(
+                                "left",
+                                (event.pageX + 15) + "px"
+                            )
+                            .style(
+                                "top",
+                                (event.pageY + 15) + "px"
+                            );
+
+                    })
+
+                    .on("mouseout", () => {
+
+                        d3.select("#tooltip")
+                            .style("opacity", 0);
+
+                    });
+
+                
+                if (selectedStudent) {
+
+                    circles.filter(d =>
+                        d.student_id === selectedStudent.student_id
+                    ).raise();
+
+                }
+
             }
 
-            // Update chart when dropdown changes
-            document.getElementById("xVariable")
-                .addEventListener("change", drawChart);
+           
+            function updateDashboard() {
 
-            document.getElementById("yVariable")
-                .addEventListener("change", drawChart);
+                const filteredData = getFilteredData();
 
-            drawChart();
+                // excluded students when filtering
+                if (
+                    selectedStudent &&
+                    !filteredData.some(d =>
+                        d.student_id === selectedStudent.student_id
+                    )
+                ) {
+
+                    selectedStudent = null;
+
+                }
+
+                document.getElementById("studentCount").textContent =
+                    "Showing " + filteredData.length +
+                    " of " + data.length + " students";
+
+                d3.select("#graphs").selectAll("*").remove();
+
+                variables.forEach(variable => {
+
+                    drawScatterplot(variable, filteredData);
+
+                });
+
+                showStudentProfile();
+
+            }
+
+           
+            [
+                "schoolFilter",
+                "studyFilter",
+                "activityFilter",
+                "gradeFilter"
+            ].forEach(id => {
+
+                document.getElementById(id)
+                    .addEventListener("change", updateDashboard);
+
+            });
+
+            // Clears students
+            document.getElementById("clearStudent")
+                .addEventListener("click", () => {
+
+                    selectedStudent = null;
+
+                    updateDashboard();
+
+                });
+
+            // Resets the  dashboard
+            document.getElementById("resetButton")
+                .addEventListener("click", () => {
+
+                    selectedStudent = null;
+
+                    document.getElementById("schoolFilter").value =
+                        "all";
+
+                    document.getElementById("studyFilter").value =
+                        "all";
+
+                    document.getElementById("activityFilter").value =
+                        "all";
+
+                    document.getElementById("gradeFilter").value =
+                        "G3";
+
+                    updateDashboard();
+
+                });
+
+          
+            updateDashboard();
 
         }).catch(error => {
+
             console.error("Error loading CSV:", error);
-            document.getElementById("chart").textContent =
-                "Could not load student-mat.csv. Check the filename and location.";
+
+            document.getElementById("graphs").textContent =
+                "Could not load student-mat.csv. Check the file location.";
+
         });
+
     </script>
+
 </body>
 </html>
